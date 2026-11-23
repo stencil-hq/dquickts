@@ -8,6 +8,8 @@ unreleased:
   bun:sqlite, bun:ffi...), the web globals (fetch, WebSocket, URL, web
   streams, WebCrypto...), N-API addons and worker threads; compiled
   modules are cached as bytecode (~/.cache/qbun, QBUN_NO_CACHE=1)
+- make qbun lists the missing libraries before compiling, and README.md
+  gives the packages to install on Debian/Ubuntu and macOS
 - structuredClone() global and the HTML structured clone C API
   (JS_StructuredSerialize(), JS_StructuredDeserialize(),
   JS_StructuredClone(), JS_SetStructuredCloneHost()): Error, DataView,

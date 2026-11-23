@@ -369,13 +369,23 @@ QBUN_NODE_OBJS=$(addprefix $(OBJDIR)/node/, core.o fs.o os.o process.o net.o tls
 qbun$(EXE): $(OBJDIR)/qbun.o $(QBUN_NODE_OBJS) $(QJS_LIB_OBJS)
 	$(CC) $(LDFLAGS) $(QBUN_LDEXPORT) -o $@ $^ $(LIBS) $(QBUN_LIBS)
 
+# stop with the list of the missing libraries instead of a compiler error
+# on the first missing header (README.md, "qbun")
+.PHONY: qbun-deps
+qbun-deps:
+	@command -v $(PKG_CONFIG) >/dev/null || { echo "qbun: $(PKG_CONFIG) not found (see qbun in README.md)" >&2; exit 1; }; \
+	missing=; \
+	for p in $(QBUN_PKGS); do $(QBUN_PKG_CONFIG) --exists $$p || missing="$$missing $$p"; done; \
+	echo '#include <gif_lib.h>' | $(CC) $(QBUN_CFLAGS) -E -x c - >/dev/null 2>&1 || missing="$$missing giflib"; \
+	if [ -n "$$missing" ]; then echo "qbun: missing libraries:$$missing (see qbun in README.md)" >&2; exit 1; fi
+
 $(OBJDIR)/node/napi.o: $(wildcard node/napi/*.h)
 
-$(OBJDIR)/node/%.o: node/%.c node/qbun.h | $(OBJDIR)
+$(OBJDIR)/node/%.o: node/%.c node/qbun.h | $(OBJDIR) qbun-deps
 	@mkdir -p $(OBJDIR)/node
 	$(CC) $(CFLAGS_OPT) $(QBUN_CFLAGS) -c -o $@ $<
 
-$(OBJDIR)/qbun.o: qbun.c node/qbun.h | $(OBJDIR)
+$(OBJDIR)/qbun.o: qbun.c node/qbun.h | $(OBJDIR) qbun-deps
 	$(CC) $(CFLAGS_OPT) $(QBUN_CFLAGS) -DCONFIG_QBUN_LIB=\"$(CURDIR)/node/lib\" -c -o $@ $<
 
 repl.c: $(QJSC) repl.js

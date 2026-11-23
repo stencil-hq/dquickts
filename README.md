@@ -638,6 +638,21 @@ make qbun
 ./qbun --preload ./setup.ts app.ts   # load modules first, like bun --preload
 ```
 
+`make qbun` needs pkg-config and the development files of libuv, libcurl, OpenSSL, SQLite, zlib,
+libffi, zstd, brotli, libpng, libjpeg, libwebp and giflib; it lists the missing ones before
+compiling:
+
+```sh
+# Debian 13, Ubuntu 24.04
+sudo apt install pkg-config libuv1-dev libcurl4-openssl-dev libssl-dev libsqlite3-dev zlib1g-dev \
+  libffi-dev libzstd-dev libbrotli-dev libpng-dev libjpeg-dev libwebp-dev libsharpyuv-dev libgif-dev
+# macOS (the Homebrew prefixes are found without PKG_CONFIG_PATH)
+brew install pkg-config libuv curl openssl sqlite zlib zstd libffi brotli libpng jpeg-turbo webp giflib
+```
+
+`WebSocket` needs a libcurl with WebSocket support (curl 8.11 or later, or an older one built
+with it).
+
 - **Modules.** Bun's resolution: `node_modules`, `package.json` `exports`/`imports`/`main`,
   TypeScript sources behind `.js` specifiers, CommonJS with `require()` of ES modules, JSON,
   TOML, YAML and text imports (`with { type: "text" }`), other files as their path (Bun's
