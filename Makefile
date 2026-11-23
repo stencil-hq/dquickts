@@ -342,6 +342,7 @@ libquickjs.fuzz.a: $(patsubst %.o, %.fuzz.o, $(QJS_LIB_OBJS))
 # sqlite3, zlib, libffi, libzstd, brotli and the image codecs libpng,
 # libjpeg(-turbo), libwebp and giflib (found with pkg-config, Homebrew
 # prefixes on macOS; giflib has no .pc file).
+PKG_CONFIG?=pkg-config
 ifdef CONFIG_DARWIN
 QBUN_EMPTY:=
 QBUN_SPACE:=$(QBUN_EMPTY) $(QBUN_EMPTY)
