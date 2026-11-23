@@ -298,6 +298,40 @@ static void test_suspend_call(void)
     CHECK(JS_IsException(val) && JS_IsSuspended(rt));
     CHECK_STRING(ctx, JS_ResumeWith(ctx, JS_NewInt32(ctx, 5), 0), "5");
 
+    /* JS_AbandonSuspended() in a runtime restored from a snapshot holding
+       a suspended call: the call is dropped without running its
+       'catch'/'finally' and a new call can be suspended */
+    JS_FreeValue(ctx, eval(ctx,
+        "var alog = [];"
+        "function parent() { try { return pause(); }"
+        "  catch (e) { alog.push('catch'); } finally { alog.push('finally'); } }"
+        "function child(a) { alog.push('child ' + a); return pause(a) * 2; }"));
+    val = JS_Eval(ctx, "parent()", 8, "<test>", JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_IsException(val) && JS_IsSuspended(rt));
+    snap = write_snapshot(ctx, &size, NULL, 0);
+    CHECK(snap != NULL);
+    ctx2 = snap ? read_snapshot(snap, size, NULL, 0) : NULL;
+    if (ctx2) {
+        JSRuntime *rt2 = JS_GetRuntime(ctx2);
+        CHECK(JS_IsSuspended(rt2));
+        CHECK(JS_AbandonSuspended(ctx2));
+        CHECK(!JS_IsSuspended(rt2) && !JS_AbandonSuspended(ctx2));
+        val = JS_Eval(ctx2, "child(3)", 8, "<test>", JS_EVAL_TYPE_GLOBAL);
+        CHECK(JS_IsException(val) && JS_IsSuspended(rt2));
+        CHECK_STRING(ctx2, JS_ResumeWith(ctx2, JS_NewInt32(ctx2, 5), 0), "10");
+        CHECK_STRING(ctx2, eval(ctx2, "alog.join()"), "child 3");
+        free_context_and_runtime(ctx2);
+    }
+    free(snap);
+    /* the original runtime still resumes the parent normally */
+    CHECK_STRING(ctx, JS_ResumeWith(ctx, JS_NewInt32(ctx, 7), 0), "7");
+    CHECK_STRING(ctx, eval(ctx, "alog.join()"), "finally");
+    /* abandon the pending call in place */
+    val = JS_Eval(ctx, "parent()", 8, "<test>", JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_IsException(val) && JS_IsSuspended(rt));
+    CHECK(JS_AbandonSuspended(ctx));
+    CHECK_STRING(ctx, eval(ctx, "alog.join()"), "finally");
+
     /* calls which cannot be suspended throw a TypeError */
     CHECK_STRING(ctx, eval(ctx,
         "const errors = [];"

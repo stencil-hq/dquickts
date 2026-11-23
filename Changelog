@@ -1,4 +1,8 @@
 unreleased:
+- JS_AbandonSuspended(): discards the suspended execution without
+  running its catch/finally clauses or disposing its 'using' resources,
+  so that a runtime restored from a snapshot holding a suspended call
+  can suspend again (#19, thanks @brandf)
 - qbun: a Bun/Node.js runtime (qbun.c, node/): runs TypeScript and
   JavaScript programs written for Bun or Node.js on a libuv event loop
   with Bun's module resolution (node_modules, package.json exports and

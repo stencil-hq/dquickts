@@ -1385,6 +1385,76 @@ static void test_resume_without_suspension(void)
     cur = NULL;
 }
 
+/* JS_AbandonSuspended(): the suspended frames are discarded without
+   running their 'catch', 'finally' or dispose code, their closures keep
+   working, a pending JS_RequestSuspend() request is kept and a new
+   execution can be suspended and resumed. */
+static const char abandon_src[] =
+    "var flags = { caught: 0, fin: 0, disposed: 0 }, keep;\n"
+    "function inner() {\n"
+    "  var o = { n: 1 };\n"
+    "  keep = function () { return ++o.n; };\n"
+    "  using r = { [Symbol.dispose]() { flags.disposed++; } };\n"
+    "  try { while (true) o.n = o.n | 0; }\n"
+    "  catch (e) { flags.caught++; }\n"
+    "  finally { flags.fin++; }\n"
+    "}\n"
+    "function outer() { try { inner(); } finally { flags.fin++; } }\n"
+    "outer();\n";
+
+static void test_abandon(void)
+{
+    static const char check_src[] =
+        "keep() + ',' + flags.caught + flags.fin + flags.disposed";
+    static const char loop_src[] =
+        "var s = 0; for (var i = 0; i < 200000; i++) s++; s";
+    JSRuntime *rt;
+    JSContext *ctx;
+    JSValue ret;
+    RunState st;
+    const char *str;
+    int32_t v = -1;
+
+    memset(&st, 0, sizeof(st));
+    cur = &st;
+    rt = JS_NewRuntime2(&t_mf, NULL);
+    ctx = new_context(rt);
+    CHECK(!JS_AbandonSuspended(ctx), "nothing to abandon at start");
+    JS_SetInterruptHandler(rt, interrupt_handler, &st);
+    ret = JS_Eval(ctx, abandon_src, strlen(abandon_src), "<abandon>",
+                  JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_IsException(ret) && JS_IsSuspended(rt), "not suspended");
+    JS_SetInterruptHandler(rt, NULL, NULL);
+    /* kept by JS_AbandonSuspended(): suspends the next execution */
+    JS_RequestSuspend(rt);
+    CHECK(JS_AbandonSuspended(ctx), "abandon must return TRUE");
+    CHECK(!JS_IsSuspended(rt) && !JS_IsSuspendException(ctx),
+          "still suspended after abandon");
+    CHECK(!JS_AbandonSuspended(ctx), "second abandon must return FALSE");
+    ret = JS_Eval(ctx, loop_src, strlen(loop_src), "<loop>",
+                  JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_IsException(ret) && JS_IsSuspended(rt),
+          "pending request lost or new suspension refused");
+    ret = JS_Resume(ctx);
+    JS_ToInt32(ctx, &v, ret);
+    CHECK(v == 200000, "resumed loop returned %d", v);
+    JS_FreeValue(ctx, ret);
+    ret = JS_Eval(ctx, check_src, strlen(check_src), "<check>",
+                  JS_EVAL_TYPE_GLOBAL);
+    str = JS_ToCString(ctx, ret);
+    CHECK(str && !strcmp(str, "2,000"),
+          "closure or catch/finally/dispose: got '%s'", str ? str : "?");
+    JS_FreeCString(ctx, str);
+    JS_FreeValue(ctx, ret);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    CHECK(live_blocks == 0, "abandon: %ld blocks leaked", live_blocks);
+    live_blocks = 0;
+    free(st.out);
+    cur = NULL;
+    printf("%-28s ok\n", "abandon");
+}
+
 int main(int argc, char **argv)
 {
     size_t i;
@@ -1402,6 +1472,7 @@ int main(int argc, char **argv)
     test_resume_failure(RESUME_FAIL_STACK_OVERFLOW);
     test_resume_failure(RESUME_FAIL_INTERRUPT);
     test_resume_without_suspension();
+    test_abandon();
 
     if (n_failures) {
         printf("%d failure(s)\n", n_failures);

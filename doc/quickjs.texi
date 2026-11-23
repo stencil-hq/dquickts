@@ -1564,6 +1564,14 @@ it and its suspended callees are terminated without running their
 @code{catch} and @code{finally} clauses, the closures they created
 keep working, and the error is thrown at its call site.
 
+@code{JS_AbandonSuspended()} discards the suspended execution the same
+way without running any of its code: the @code{catch} and
+@code{finally} clauses are not executed and the @code{using} resources
+are not disposed, but the closures keep working. A pending
+@code{JS_RequestSuspend()} request is kept and the runtime accepts a
+new suspension afterwards, e.g. in a runtime restored from a snapshot
+which holds a suspended call that it must not complete.
+
 A C function can also suspend the JavaScript code which called it,
 at the call: it returns the result of @code{JS_SuspendCall()}. The
 call completes when the execution is resumed, with the value given to
