@@ -126,6 +126,19 @@ fn main() {
     let src_dir = src_dir
         .canonicalize()
         .expect("the QuickJS sources must be two directories above rquickjs-sys");
+    // On Windows, `Path::canonicalize()` returns an extended-length verbatim path
+    // (`\\?\C:\...`), which `cl.exe` cannot open.
+    #[cfg(windows)]
+    let src_dir = {
+        let s = src_dir.to_string_lossy();
+        if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            PathBuf::from(format!(r"\\{unc}"))
+        } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            PathBuf::from(stripped)
+        } else {
+            src_dir
+        }
+    };
 
     let out_dir = env::var("OUT_DIR").expect("No OUT_DIR env var is set by cargo");
     let out_dir = Path::new(&out_dir);
@@ -180,7 +193,6 @@ fn main() {
     defines.push(("NDEBUG".into(), None));
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
-    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap();
 
     let mut builder = cc::Build::new();
     builder
@@ -219,14 +231,16 @@ fn main() {
     let mut bindgen_cflags = vec![format!("-I{}", src_dir.display())];
 
     if target_os == "windows" {
-        if target_env == "msvc" {
-            env::set_var(
-                "CFLAGS",
-                "/DWIN32_LEAN_AND_MEAN /std:c11 /experimental:c11atomics",
-            );
+        builder.define("WIN32_LEAN_AND_MEAN", None);
+        let compiler = builder.get_compiler();
+        if compiler.is_like_msvc() {
+            builder.warnings(false).flag("/std:c11");
+            if !compiler.is_like_clang() {
+                builder.flag("/experimental:c11atomics");
+            }
         } else {
             // GNU C: the engine uses `asm`
-            env::set_var("CFLAGS", "-DWIN32_LEAN_AND_MEAN -std=gnu11");
+            builder.flag("-std=gnu11");
         }
     }
 

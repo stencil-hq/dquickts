@@ -287,6 +287,38 @@ jobs:
         run: |
           make microbench
 
+  windows-msvc:
+    name: Windows MSVC (rquickjs)
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run rquickjs tests (debug)
+        working-directory: rquickjs
+        run: cargo test --workspace --features full-async,parallel
+      - name: Run rquickjs tests (release)
+        working-directory: rquickjs
+        run: cargo test --workspace --release --features full-async,parallel
+      - name: Check built executable DLL imports
+        shell: pwsh
+        run: |
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vsPath\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $exe = Get-ChildItem rquickjs\target\release\deps\rquickjs_core-*.exe, rquickjs\target\release\build\rquickjs-core\*\out\rquickjs_core-*.exe -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $exe) { throw "rquickjs_core test executable not found" }
+          $deps = (& $dumpbin /nologo /dependents $exe) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin exited with code $LASTEXITCODE" }
+          $deps
+          if ($deps -notmatch "KERNEL32\.dll") {
+            throw "Expected KERNEL32.dll dependency not found"
+          }
+          if ($deps -match "libwinpthread|libgcc|libstdc|msys-|cygwin") {
+            throw "Unexpected non-OS runtime DLL dependency found"
+          }
+
 
   qemu-alpine:
     runs-on: ubuntu-latest

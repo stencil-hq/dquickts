@@ -439,4 +439,209 @@ mod test {
         holder.join().unwrap();
         drop(rt);
     }
+
+    #[test]
+    fn memory_stack_and_interrupt_limits() {
+        use alloc::boxed::Box;
+        use alloc::sync::Arc;
+        use core::sync::atomic::{AtomicUsize, Ordering};
+
+        // Memory limit triggers an exception rather than crashing
+        let rt = Runtime::new().unwrap();
+        let ctx = crate::Context::full(&rt).unwrap();
+        rt.set_memory_limit(1024 * 1024);
+        ctx.with(|ctx| {
+            let err = ctx
+                .eval::<crate::Value, _>("new Uint8Array(16 * 1024 * 1024)")
+                .expect_err("allocation above memory limit must fail");
+            assert!(matches!(err, crate::Error::Exception));
+            let _ = ctx.catch();
+        });
+
+        // Stack overflow limit is enforced by js_get_stack_pointer()
+        let rt = Runtime::new().unwrap();
+        rt.set_max_stack_size(128 * 1024);
+        let ctx = crate::Context::full(&rt).unwrap();
+        ctx.with(|ctx| {
+            let err = ctx
+                .eval::<crate::Value, _>("function f(n) { return f(n + 1); } f(0);")
+                .expect_err("unbounded recursion must trigger stack overflow");
+            assert!(matches!(err, crate::Error::Exception));
+            let exc = ctx.catch();
+            let msg: crate::StdString = exc
+                .as_object()
+                .and_then(|o| o.get("message").ok())
+                .unwrap_or_default();
+            assert!(msg.contains("stack overflow"), "unexpected error: {msg}");
+        });
+
+        // Interrupt handler aborts infinite loops
+        let rt = Runtime::new().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = hits.clone();
+        rt.set_interrupt_handler(Some(Box::new(move || {
+            hits_clone.fetch_add(1, Ordering::Relaxed) >= 3
+        })));
+        let ctx = crate::Context::full(&rt).unwrap();
+        ctx.with(|ctx| {
+            let err = ctx
+                .eval::<crate::Value, _>("while (true) {}")
+                .expect_err("interrupt handler must stop infinite loop");
+            assert!(matches!(err, crate::Error::Exception));
+            assert!(ctx.has_uncatchable_exception());
+            let _ = ctx.catch();
+        });
+        assert!(hits.load(Ordering::Relaxed) >= 3);
+    }
+
+    #[test]
+    fn clock_and_random() {
+        let rt = Runtime::new().unwrap();
+        let ctx = crate::Context::full(&rt).unwrap();
+        ctx.with(|ctx| {
+            let ok: bool = ctx
+                .eval(
+                    r#"
+                    const now = Date.now();
+                    const p0 = performance.now();
+                    const r0 = Math.random();
+                    const r1 = Math.random();
+                    const p1 = performance.now();
+                    now > 1700000000000 &&
+                        Number.isFinite(performance.timeOrigin) &&
+                        Math.abs(now - performance.timeOrigin) < 60000 &&
+                        p0 >= 0 &&
+                        p1 >= p0 &&
+                        r0 >= 0 && r0 < 1 &&
+                        r1 >= 0 && r1 < 1 &&
+                        r0 !== r1
+                    "#,
+                )
+                .unwrap();
+            assert!(ok);
+        });
+    }
+
+    #[test]
+    #[cfg(all(feature = "std", not(target_family = "wasm")))]
+    fn atomics_ops_and_wait_notify() {
+        use std::thread;
+
+        let rt = Runtime::new().unwrap();
+        unsafe { qjs::JS_SetCanBlock(rt.inner.lock().rt.as_ptr(), 1) };
+        let ctx = crate::Context::full(&rt).unwrap();
+        ctx.with(|ctx| {
+            let ok: bool = ctx
+                .eval(
+                    r#"
+                    const sab = new SharedArrayBuffer(32);
+                    const i8 = new Int8Array(sab);
+                    const i16 = new Int16Array(sab);
+                    const i32 = new Int32Array(sab);
+                    const i64 = new BigInt64Array(sab);
+
+                    Atomics.store(i8, 0, 5);
+                    const a8 = Atomics.add(i8, 0, 3);
+                    Atomics.store(i16, 2, 10);
+                    const a16 = Atomics.sub(i16, 2, 4);
+                    Atomics.store(i32, 2, 0x0f);
+                    Atomics.and(i32, 2, 0x06);
+                    Atomics.or(i32, 2, 0x10);
+                    Atomics.xor(i32, 2, 0x02);
+                    const prev32 = Atomics.compareExchange(i32, 2, 0x14, 99);
+                    const exch32 = Atomics.exchange(i32, 2, 123);
+
+                    Atomics.store(i64, 2, 100n);
+                    const a64 = Atomics.add(i64, 2, 23n);
+                    const prev64 = Atomics.compareExchange(i64, 2, 123n, 456n);
+
+                    Atomics.pause();
+                    Atomics.pause(1);
+
+                    Atomics.store(i32, 7, 0);
+                    const neq = Atomics.wait(i32, 7, 1, 10);
+                    const to0 = Atomics.wait(i32, 7, 0, 0);
+                    const to10 = Atomics.wait(i32, 7, 0, 10);
+
+                    a8 === 5 && Atomics.load(i8, 0) === 8 &&
+                        a16 === 10 && Atomics.load(i16, 2) === 6 &&
+                        prev32 === 0x14 && exch32 === 99 && Atomics.load(i32, 2) === 123 &&
+                        a64 === 100n && prev64 === 123n && Atomics.load(i64, 2) === 456n &&
+                        Atomics.isLockFree(4) && Atomics.isLockFree(8) &&
+                        neq === "not-equal" && to0 === "timed-out" && to10 === "timed-out"
+                    "#,
+                )
+                .unwrap();
+            assert!(ok);
+        });
+
+        // Cross-thread Atomics.wait / Atomics.notify sharing the same backing store
+        let shared = [
+            core::sync::atomic::AtomicI32::new(0),
+            core::sync::atomic::AtomicI32::new(0),
+            core::sync::atomic::AtomicI32::new(0),
+            core::sync::atomic::AtomicI32::new(0),
+        ];
+        let ptr_addr = shared.as_ptr() as usize;
+
+        fn attach_sab(ctx: &crate::Ctx<'_>, ptr_addr: usize) {
+            unsafe {
+                let sab = qjs::JS_NewArrayBuffer(
+                    ctx.as_ptr(),
+                    ptr_addr as *mut u8,
+                    16,
+                    None,
+                    core::ptr::null_mut(),
+                    1,
+                );
+                let sab = crate::Value::from_js_value(ctx.clone(), sab);
+                ctx.globals().set("sab", sab).unwrap();
+            }
+        }
+
+        let (wait_res, woken) = thread::scope(|s| {
+            let waiter = s.spawn(move || {
+                let rt = Runtime::new().unwrap();
+                unsafe { qjs::JS_SetCanBlock(rt.inner.lock().rt.as_ptr(), 1) };
+                let ctx = crate::Context::full(&rt).unwrap();
+                ctx.with(|ctx| {
+                    attach_sab(&ctx, ptr_addr);
+                    ctx.eval::<crate::StdString, _>(
+                        r#"
+                        const ia = new Int32Array(sab);
+                        Atomics.store(ia, 1, 1);
+                        Atomics.wait(ia, 0, 0, 5000)
+                        "#,
+                    )
+                    .unwrap()
+                })
+            });
+
+            let notifier = s.spawn(move || {
+                let rt = Runtime::new().unwrap();
+                let ctx = crate::Context::full(&rt).unwrap();
+                ctx.with(|ctx| {
+                    attach_sab(&ctx, ptr_addr);
+                    ctx.eval::<i32, _>(
+                        r#"
+                        const ia = new Int32Array(sab);
+                        while (Atomics.load(ia, 1) === 0) {
+                            Atomics.pause();
+                        }
+                        let n = 0;
+                        while ((n = Atomics.notify(ia, 0, 1)) === 0) {
+                            Atomics.pause();
+                        }
+                        n
+                        "#,
+                    )
+                    .unwrap()
+                })
+            });
+
+            (waiter.join().unwrap(), notifier.join().unwrap())
+        });
+        assert_eq!(wait_res, "ok");
+        assert_eq!(woken, 1);
+    }
 }
