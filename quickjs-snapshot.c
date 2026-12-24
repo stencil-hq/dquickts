@@ -1906,7 +1906,7 @@ static void snap_payload_ready(SnapReader *r)
 
 static int snap_get_value(SnapReader *r, JSValue *pval);
 
-static int __attribute__((format(printf, 2, 3))) snap_error(SnapReader *r, const char *fmt, ...)
+static int __js_printf_like(2, 3) snap_error(SnapReader *r, const char *fmt, ...)
 {
     va_list ap;
     if (r->errbuf_size && !r->errbuf[0]) {

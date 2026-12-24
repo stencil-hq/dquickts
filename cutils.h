@@ -28,12 +28,34 @@
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 
+#if defined(__GNUC__) || defined(__clang__)
 #define likely(x)       __builtin_expect(!!(x), 1)
 #define unlikely(x)     __builtin_expect(!!(x), 0)
-#define force_inline inline __attribute__((always_inline))
-#define no_inline __attribute__((noinline))
-#define __maybe_unused __attribute__((unused))
+#define force_inline    inline __attribute__((always_inline))
+#define no_inline       __attribute__((noinline))
+#define __maybe_unused  __attribute__((unused))
+#ifndef __js_printf_like
+#define __js_printf_like(f, a) __attribute__((format(printf, f, a)))
+#endif
+#else
+#define likely(x)       (x)
+#define unlikely(x)     (x)
+#ifdef _MSC_VER
+#define force_inline    __forceinline
+#define no_inline       __declspec(noinline)
+#else
+#define force_inline    inline
+#define no_inline
+#endif
+#define __maybe_unused
+#ifndef __js_printf_like
+#define __js_printf_like(f, a)
+#endif
+#endif
 
 #define xglue(x, y) x ## y
 #define glue(x, y) xglue(x, y)
@@ -128,27 +150,78 @@ static inline int64_t min_int64(int64_t a, int64_t b)
 /* WARNING: undefined if a = 0 */
 static inline int clz32(unsigned int a)
 {
+#if defined(_MSC_VER) && !defined(__clang__)
+    unsigned long idx;
+    _BitScanReverse(&idx, a);
+    return 31 - (int)idx;
+#else
     return __builtin_clz(a);
+#endif
 }
 
 /* WARNING: undefined if a = 0 */
 static inline int clz64(uint64_t a)
 {
+#if defined(_MSC_VER) && !defined(__clang__)
+#ifdef _WIN64
+    unsigned long idx;
+    _BitScanReverse64(&idx, a);
+    return 63 - (int)idx;
+#else
+    if (a >> 32)
+        return clz32((unsigned int)(a >> 32));
+    return 32 + clz32((unsigned int)a);
+#endif
+#else
     return __builtin_clzll(a);
+#endif
 }
 
 /* WARNING: undefined if a = 0 */
 static inline int ctz32(unsigned int a)
 {
+#if defined(_MSC_VER) && !defined(__clang__)
+    unsigned long idx;
+    _BitScanForward(&idx, a);
+    return (int)idx;
+#else
     return __builtin_ctz(a);
+#endif
 }
 
 /* WARNING: undefined if a = 0 */
 static inline int ctz64(uint64_t a)
 {
+#if defined(_MSC_VER) && !defined(__clang__)
+#ifdef _WIN64
+    unsigned long idx;
+    _BitScanForward64(&idx, a);
+    return (int)idx;
+#else
+    if ((uint32_t)a)
+        return ctz32((unsigned int)a);
+    return 32 + ctz32((unsigned int)(a >> 32));
+#endif
+#else
     return __builtin_ctzll(a);
+#endif
 }
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma pack(push, 1)
+struct packed_u64 {
+    uint64_t v;
+};
+
+struct packed_u32 {
+    uint32_t v;
+};
+
+struct packed_u16 {
+    uint16_t v;
+};
+#pragma pack(pop)
+#else
 struct __attribute__((packed)) packed_u64 {
     uint64_t v;
 };
@@ -160,6 +233,7 @@ struct __attribute__((packed)) packed_u32 {
 struct __attribute__((packed)) packed_u16 {
     uint16_t v;
 };
+#endif
 
 static inline uint64_t get_u64(const uint8_t *tab)
 {
@@ -316,8 +390,8 @@ static inline int dbuf_put_u64(DynBuf *s, uint64_t val)
     }
 }
 
-int __attribute__((format(printf, 2, 3))) dbuf_printf(DynBuf *s,
-                                                      const char *fmt, ...);
+int __js_printf_like(2, 3) dbuf_printf(DynBuf *s,
+                                      const char *fmt, ...);
 void dbuf_free(DynBuf *s);
 static inline BOOL dbuf_error(DynBuf *s) {
     return s->error;

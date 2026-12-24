@@ -3,7 +3,7 @@
 
 #include "quickjs.h"
 
-#if !defined(EMSCRIPTEN) && !defined(_MSC_VER)
+#if !defined(EMSCRIPTEN)
 #define CONFIG_ATOMICS
 #endif
 
