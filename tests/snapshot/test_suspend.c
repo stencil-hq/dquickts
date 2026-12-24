@@ -24,7 +24,7 @@
 #include <stdarg.h>
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
-#elif defined(__linux__) || defined(__GLIBC__) || defined(__CYGWIN__)
+#elif defined(__linux__) || defined(__GLIBC__) || defined(__CYGWIN__) || defined(_WIN32)
 #include <malloc.h>
 #endif
 
@@ -58,6 +58,8 @@ static size_t t_usable_size(const void *ptr)
 {
 #if defined(__APPLE__)
     return malloc_size(ptr);
+#elif defined(_WIN32)
+    return _msize((void *)ptr);
 #elif defined(__linux__) || defined(__GLIBC__) || defined(__CYGWIN__)
     return malloc_usable_size((void *)ptr);
 #else

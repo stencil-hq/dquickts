@@ -37,12 +37,20 @@ extern "C" {
 #define js_likely(x)          __builtin_expect(!!(x), 1)
 #define js_unlikely(x)        __builtin_expect(!!(x), 0)
 #define js_force_inline       inline __attribute__((always_inline))
+#ifndef __js_printf_like
 #define __js_printf_like(f, a)   __attribute__((format(printf, f, a)))
+#endif
 #else
 #define js_likely(x)     (x)
 #define js_unlikely(x)   (x)
+#ifdef _MSC_VER
+#define js_force_inline  __forceinline
+#else
 #define js_force_inline  inline
+#endif
+#ifndef __js_printf_like
 #define __js_printf_like(a, b)
+#endif
 #endif
 
 /* JS_CALLX_(F, X, JS_COUNT_ARGS(a, ...), a, ...) expands to F(X, a);
@@ -236,11 +244,7 @@ typedef union JSValueUnion {
     uint64_t uint64;
     double float64;
     void *ptr;
-#if JS_SHORT_BIG_INT_BITS == 32
-    int32_t short_big_int;
-#else
     int64_t short_big_int;
-#endif
 } JSValueUnion;
 
 typedef struct JSValue {
@@ -256,7 +260,11 @@ typedef struct JSValue {
 #define JS_VALUE_GET_INT(v) ((int)(v).u.uint64)
 #define JS_VALUE_GET_BOOL(v) ((int)(v).u.uint64)
 #define JS_VALUE_GET_FLOAT64(v) ((v).u.float64)
+#if JS_SHORT_BIG_INT_BITS == 32
+#define JS_VALUE_GET_SHORT_BIG_INT(v) ((int32_t)(v).u.short_big_int)
+#else
 #define JS_VALUE_GET_SHORT_BIG_INT(v) ((v).u.short_big_int)
+#endif
 #define JS_VALUE_GET_PTR(v) ((v).u.ptr)
 
 /* avoid uninitialized data by using a 64 bit field even if only 32
@@ -292,7 +300,11 @@ static inline JSValue __JS_NewShortBigInt(JSContext *ctx, int64_t d)
 {
     JSValue v;
     v.tag = JS_TAG_SHORT_BIG_INT;
+#if JS_SHORT_BIG_INT_BITS == 32
+    v.u.short_big_int = (int32_t)d;
+#else
     v.u.short_big_int = d;
+#endif
     return v;
 }
 
@@ -942,7 +954,11 @@ static inline JSValue JS_DupValue(JSContext *ctx, JSValueConst v)
         JSRefCountHeader *p = __js_rc(JS_VALUE_GET_PTR(v));
         p->ref_count++;
     }
+#ifdef CONFIG_CHECK_JSVALUE
     return (JSValue)v;
+#else
+    return v;
+#endif
 }
 
 static inline JSValue JS_DupValueRT(JSRuntime *rt, JSValueConst v)
@@ -951,7 +967,11 @@ static inline JSValue JS_DupValueRT(JSRuntime *rt, JSValueConst v)
         JSRefCountHeader *p = __js_rc(JS_VALUE_GET_PTR(v));
         p->ref_count++;
     }
+#ifdef CONFIG_CHECK_JSVALUE
     return (JSValue)v;
+#else
+    return v;
+#endif
 }
 
 /* abstract equality (==): return -1 if exception */
